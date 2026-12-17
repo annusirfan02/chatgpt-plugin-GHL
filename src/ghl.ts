@@ -18,6 +18,8 @@ export interface ContactInput {
   website?: string;
   source?: string;
   tags?: string[];
+  /** Goes into the "Industry/Business Type" custom field (name configurable). */
+  industry?: string;
 }
 
 export interface ImportResult {
@@ -86,10 +88,47 @@ export async function checkConnection(cfg: GhlConfig) {
   return { ok: true, locationId: cfg.locationId, locationName: loc?.location?.name ?? null };
 }
 
-export async function upsertContact(cfg: GhlConfig, contact: ContactInput) {
-  const body = clean({ ...contact, locationId: cfg.locationId }) as Record<string, unknown>;
+export async function upsertContact(cfg: GhlConfig, contact: ContactInput, industryFieldId?: string | null) {
+  const { industry, ...rest } = contact;
+  const body = clean({ ...rest, locationId: cfg.locationId }) as Record<string, unknown>;
+  if (industryFieldId && industry?.trim()) body.customFields = [{ id: industryFieldId, fieldValue: industry.trim() }];
   const data = await ghlFetch(cfg, "/contacts/upsert", { method: "POST", body: JSON.stringify(body) });
   return { id: data?.contact?.id as string | undefined, isNew: Boolean(data?.new) };
+}
+
+// ---------- "Industry/Business Type" custom field lookup ----------
+
+const norm = (v: string) => v.toLowerCase().replace(/[^a-z0-9]/g, "");
+const fieldCache = new Map<string, { id: string; at: number }>();
+
+/** Finds the ID of the industry custom field by its name in GHL (cached for 10 minutes). */
+export async function resolveIndustryFieldId(cfg: GhlConfig): Promise<string> {
+  if (process.env.INDUSTRY_FIELD_ID) return process.env.INDUSTRY_FIELD_ID.trim();
+  const wanted = (process.env.INDUSTRY_FIELD_NAME ?? "Industry/Business Type").trim();
+  const cached = fieldCache.get(cfg.locationId);
+  if (cached && Date.now() - cached.at < 10 * 60 * 1000) return cached.id;
+
+  let data: any;
+  try {
+    data = await ghlFetch(cfg, `/locations/${encodeURIComponent(cfg.locationId)}/customFields?model=contact`);
+  } catch (e: any) {
+    throw new Error(
+      `Couldn't read custom fields to find "${wanted}" (${e?.message ?? e}). ` +
+        `Add the "View Custom Fields" (locations/customFields.readonly) scope to the GHL Private Integration, ` +
+        `or set INDUSTRY_FIELD_ID in Vercel.`,
+    );
+  }
+  const fields: any[] = data?.customFields ?? [];
+  const match =
+    fields.find((f) => norm(f.name ?? "") === norm(wanted)) ??
+    fields.find((f) => norm(String(f.fieldKey ?? "").replace(/^contact\./, "")) === norm(wanted));
+  if (!match?.id)
+    throw new Error(
+      `The list has an Industry column, but no contact custom field named "${wanted}" exists in this GHL sub-account. ` +
+        `Create it in GHL (Settings > Custom Fields) or set INDUSTRY_FIELD_NAME to the exact field name.`,
+    );
+  fieldCache.set(cfg.locationId, { id: match.id, at: Date.now() });
+  return match.id;
 }
 
 /**
@@ -104,6 +143,9 @@ export async function bulkImport(
   const baseTags = listTags.map((t) => t.trim()).filter(Boolean);
   const results: ImportResult[] = new Array(contacts.length);
   const concurrency = Math.max(1, Math.min(cfg.concurrency ?? 5, 10));
+  // Look the custom field up once, only if some row actually has an industry value.
+  // If it can't be found, the whole import stops with a clear message rather than silently dropping it.
+  const industryFieldId = contacts.some((c) => c.industry?.trim()) ? await resolveIndustryFieldId(cfg) : null;
   let next = 0;
 
   async function worker() {
@@ -119,7 +161,7 @@ export async function bulkImport(
       const tags = Array.from(new Set([...(c.tags ?? []), ...baseTags]));
       try {
         // Omit tags entirely when there are none, so existing tags on the contact aren't touched.
-        const r = await upsertContact(cfg, tags.length ? { ...c, tags } : { ...c, tags: undefined });
+        const r = await upsertContact(cfg, tags.length ? { ...c, tags } : { ...c, tags: undefined }, industryFieldId);
         results[i] = { row, status: r.isNew ? "created" : "updated", contactId: r.id, email: c.email, phone: c.phone };
       } catch (e: any) {
         results[i] = { row, status: "failed", email: c.email, phone: c.phone, error: String(e?.message ?? e) };

@@ -22,6 +22,8 @@ const INSTRUCTIONS =
   `If they give tags, pass them in "tags"; if they say no, pass an empty "tags" list. Always set "asked_about_tags": true once they've answered. ` +
   `Then call ghl_import_contacts_csv (for CSV/spreadsheet text) or ghl_import_contacts (for anything else). ` +
   `Pull out names, emails, phones and companies from free-form text yourself. ` +
+  `If the list (including a Google Sheet or spreadsheet) has an Industry or Business Type column, always pass it as each contact's "industry" ` +
+  `(or keep the column in the CSV); it is saved to the GHL custom field "Industry/Business Type". ` +
   `If the list has more than ${MAX_CONTACTS} contacts, send it in batches using the same tags. ` +
   `If "${TRIGGER}" is typed with no list, ask the user to paste or attach one. ` +
   `Afterwards, report the created/updated/failed/skipped counts, the tags applied (or "no tags"), and the reason for any problem rows.`;
@@ -48,6 +50,10 @@ const contactSchema = z.object({
   website: z.string().optional(),
   source: z.string().optional(),
   tags: z.array(z.string()).optional().describe("Extra per-contact tags"),
+  industry: z
+    .string()
+    .optional()
+    .describe('Value from the list\'s Industry / Business Type column. Saved to the GHL custom field "Industry/Business Type".'),
 });
 
 // Map common CSV header spellings onto GHL fields.
@@ -63,6 +69,8 @@ const HEADER_MAP: Record<string, keyof ContactInput> = {
   zip: "postalCode", zipcode: "postalCode", postalcode: "postalCode", postcode: "postalCode",
   country: "country", website: "website", url: "website", source: "source",
   tags: "tags", tag: "tags",
+  industry: "industry", businesstype: "industry", industrybusinesstype: "industry", industrytype: "industry",
+  industrybusiness: "industry", typeofbusiness: "industry", businessindustry: "industry",
 };
 
 function csvToContacts(csv: string): ContactInput[] {
