@@ -30,6 +30,7 @@ Every contact they import gets **Source = `AI import (their@gmail.com)`** in GHL
 
 - **It always asks about tags first.** The server refuses to import until the AI has asked *"Do you want any tag applied to this list?"* If the person says "no", the list goes in with no tags. If they say it up front (*"GHL import, tag fb-leads"* or *"GHL import, no tags"*), it doesn't ask.
 - **No duplicates.** It uses GHL's upsert, so existing contacts are updated according to your *Allow Duplicate Contact* setting. Existing tags are never removed.
+- **Industry column → custom field.** If the list or Google Sheet has an *Industry* column (also *Business Type*, *Industry/Business Type*, *Industry Type*), it's always saved to the GHL custom field **Industry/Business Type**. The server finds that field by name automatically. If the field doesn't exist in the sub-account, the import stops and says so, rather than dropping the data.
 - Each contact needs an email or a phone. Rows with neither are skipped and reported.
 - Up to 500 contacts per call. The AI batches bigger lists. It retries automatically if GHL rate-limits.
 
@@ -40,7 +41,7 @@ Every contact they import gets **Source = `AI import (their@gmail.com)`** in GHL
 ### 1. GoHighLevel token
 
 1. In the sub-account, go to **Settings → Private Integrations → Create new integration**.
-2. Give it the scopes **contacts.write**, **contacts.readonly** and **locations.readonly**, then copy the token (`pit-...`).
+2. Give it the scopes **contacts.write**, **contacts.readonly**, **locations.readonly** and **locations/customFields.readonly** (View Custom Fields, needed for the Industry mapping), then copy the token (`pit-...`). Paste it without `Bearer` in front.
 3. Copy the **Location ID** from **Settings → Business Profile**, or from the URL `/location/<ID>/`.
 
 ### 2. Deploy to Vercel (first pass)
@@ -76,6 +77,8 @@ Every contact they import gets **Source = `AI import (their@gmail.com)`** in GHL
 | `ALLOWED_DOMAINS` | *(optional)* allow a whole company domain: `yourcompany.com` |
 | `TRIGGER_KEYWORD` | *(optional)* defaults to `GHL import` |
 | `TRACK_IMPORTER` | *(optional)* `false` stops the Source label from being written |
+| `INDUSTRY_FIELD_NAME` | *(optional)* defaults to `Industry/Business Type`; change it if your custom field has a different name |
+| `INDUSTRY_FIELD_ID` | *(optional)* the custom field's ID, to skip the name lookup |
 
 Then click **Redeploy**.
 
